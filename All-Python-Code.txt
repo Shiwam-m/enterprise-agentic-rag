@@ -1,0 +1,1280 @@
+﻿
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\config.py
+==============================
+
+# THIS IS YOUR LIST TIME FOR LEARNING
+# BCJ AFTER THIS NO BODY DO THIS SIT NEX 
+
+
+import os 
+from dotenv import load_dotenv 
+
+load_dotenv()
+
+# These are my .env 
+class Settings:
+    GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") 
+    GEMINI_FALLBACK_API_KEY = os.getenv("GEMINI_FALLBACK_API_KEY")
+
+    # QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")
+    # QDRANT_CLUSTER_ENDPOINT = os.getenv("QDRANT_CLUSTER_ENDPOINT")
+    # QDRANT_COLLECTION = "enterprise_rag"
+
+    QDRANT_API_KEY = os.getenv("QDRANT_API_KEY") 
+    QDRANT_URL = os.getenv("QDRANT_URL") 
+    QDRANT_COLLECTION = "enterprise_rag"
+
+    GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+    GROQ_MODEL = "Llama 3.3 70B Versatile"
+    GROQ_FALLBACK_API_KEY = os.getenv("GROQ_FALLBACK_API_KEY")
+
+settings = Settings()
+
+
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\logging.py
+==============================
+
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\main.py
+==============================
+
+# HSILGNE
+
+import os 
+import logfire 
+from dotenv import load_dotenv
+
+from fastapi import FastAPI, Response 
+from app.agents.graph import rag_agent 
+
+from pydantic import BaseModel 
+from typing import Optional 
+
+from fastapi import HTTPException
+
+
+
+
+
+load_dotenv()
+logfire.configure(token=os.getenv("LOGFIRE_TOKEN"))
+
+
+app = FastAPI(title="Enterprise Agentic RAG API")
+
+class QueryRequest(BaseModel):
+    q: str 
+    thread_id: Optional[str] = "default_user"
+
+
+@app.get("/")
+def home():
+    return {
+        "message":"Enterprise LangGrpah RAG API is live."
+    }
+
+
+
+@app.get("/graph")
+def get_graph_image():
+    """
+    Returns the Mermaid image of the agent's workflow.
+    """
+    try: 
+        png_bytes = rag_agent.get_graph().draw_mermaid_png()
+        return Response(content=png_bytes, media_type="image/png")
+    except Exception as e:
+        return {"error": f"Could not generate graph image: {e}"}
+
+
+@app.post("/query")
+def query(request: QueryRequest):
+    """
+    Executes the LangGraph RAG flow with memory using POST requests.    
+    """
+
+    q = request.q
+    thread_id = request.thread_id
+    initial_state = {
+        "messages": [{"role": "user", "content": q}],
+        "current_query": q, 
+        "documents": [], 
+        "Plan": ["Start"], 
+        "status": "Initializing Graph..."
+    }
+
+
+    # Configurable for memory (Thread_ID)
+    config = {"configurable": {"thread_id": thread_id}}
+
+    try:
+        final_output = rag_agent.invoke(initial_state, config=config)
+
+        return {
+            "question": q, 
+            "answer": final_output.get("final_answer"), 
+            "thought_process": final_output.get("Plan"), 
+            "status": final_output.get("status"), 
+            "source": final_output.get("documents", [])
+        }
+    # except Exception as e:
+    #     logfire.error(f"Backend Execution Failed: {e}")
+    #     return {
+    #         "question": q, 
+    #         "answer": "I apologize, but I encountered an internal error while process.",
+    #         "thought_process": ["Error encountered during Execution."], 
+    #         "status": "error", 
+    #         "source": []
+    #     }
+
+    except Exception:
+        logfire.exception("Backend execution failed")
+        raise HTTPException(
+            status_code=500,
+            detail="RAG workflow failed. Inspect the server traceback.",
+        )
+
+
+# Half expense: 12/2 = 6 
+# - Is this possible -> 
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\__init__.py
+==============================
+
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\agents\graph.py
+==============================
+
+from langgraph.graph import StateGraph, END, START
+from langgraph.checkpoint.memory import MemorySaver
+
+from app.agents.state import AgentState
+from app.agents.nodes.planner import planner_node
+from app.agents.nodes.retriever import retriever_node
+from app.agents.nodes.responder import generate_node
+
+
+# Initialize the state graph
+workflow = StateGraph(AgentState)
+
+# Register nodes
+workflow.add_node("planner", planner_node)
+workflow.add_node("retriever", retriever_node)
+workflow.add_node("responder", generate_node)
+
+workflow.add_edge(START, "planner")
+
+# Route based on the planner's decision
+def route_planner(state: AgentState):
+    if state["current_query"] == "CONVERSATIONAL":
+        return "responder"
+    return "retriever"
+
+
+# Define workflow edges
+workflow.set_entry_point("planner")
+
+workflow.add_conditional_edges(
+    "planner",
+    route_planner,
+    {
+        "retriever": "retriever",
+        "responder": "responder",
+    },
+)
+
+workflow.add_edge("retriever", "responder")
+workflow.add_edge("responder", END)
+
+
+# Compile graph with memory
+checkpointer = MemorySaver()
+rag_agent = workflow.compile(checkpointer=checkpointer)
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\agents\state.py
+==============================
+
+from typing import TypedDict, List, Annotated 
+import operator 
+
+
+class AgentState(TypedDict):
+    """
+    Using Annotated with operator.add ensure that msg are appended to the history rather then replaced.
+    """
+    messges: Annotated[List[dict], operator.add]
+    current_query: str 
+    documents: List[str]
+    plan: List[str]
+    status: List[str]
+    final_answer: str
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\agents\nodes\planner.py
+==============================
+
+from app.agents.state import AgentState 
+from app.config import settings 
+from langchain_groq import ChatGroq
+import logfire
+
+
+# llm = ChatGroq(api_key=settings.GROQ_API_KEY, model=settings.GROQ_MODEL)
+
+if not settings.GROQ_API_KEY:
+    raise RuntimeError(
+        "GROQ_API_KEY is missing. Check your project-root .env file."
+    )
+
+llm = ChatGroq(
+    api_key=settings.GROQ_API_KEY,
+    model="llama-3.3-70b-versatile",
+    temperature=0,
+)
+
+
+
+def planner_node(state: AgentState):
+    """
+    The Planner determines if a search is needed based on the ENTIRE 
+    """
+
+    # Get the conversation history (excluding the latest messages)
+    # history = ""
+    # for msg in state["messages"][:-1]:
+    #     role = "User" if msg["role"] == "user" else "Assistant"
+    #     history += f"{role}: {msg['content']}\n"
+
+    # user_message = state["messages"][-1]["content"] if state["messages"] else ""
+
+
+    messages = state.get("messages", [])
+
+    history = "\n".join(
+        f"{message.get('role', 'user')}: {message.get('content', '')}"
+        for message in messages[:-1]
+    )
+
+    user_message = (
+        messages[-1].get("content", "")
+        if messages
+        else state.get("current_query", "")
+    )
+
+
+    prompt = f"""
+        You are an intelligent RAG planner.
+
+        Conversation history:
+        {history or "No previous conversation."}
+
+        Latest user message:
+        {user_message}
+
+        Determine whether the request can be answered conversationally
+        or needs document retrieval.
+
+        If it is a greeting or can be answered from the conversation
+        history, output exactly: CONVERSATIONAL
+
+        Otherwise, output a concise search query for retrieving relevant
+        documents.
+
+        Output only the decision or search query.
+        """
+
+    with logfire.span("Planner Decision"):
+        decision = llm.invoke(prompt).content.strip()
+        logfire.info(f"Intent identified: {decision}")
+
+    if decision == "CONVERSATIONAL":
+        return {
+            "current_query": "CONVERSATIONAL", 
+            "status": "Handling conversationally (using memory)...", 
+            "plan": ["Intent: Conversational/Memory", "Retrieval:Skipped"]
+        }
+
+    if decision.upper() == "CONVERSATIONAL":
+        return {
+            "current_query": "CONVERSATIONAL",
+            "status": "Handling conversational request",
+            "plan": ["Intent: Conversational", "Retrieval: Skipped"],
+        }
+
+    return {
+        "current_query": decision,
+        "status": f"Retrieval required for: {decision}",
+        "plan": [
+            "Intent: Technical or knowledge request",
+            f"Search query: {decision}",
+        ],
+    }
+
+
+
+
+
+# - property dealer 
+# - Rent shop 
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\agents\nodes\responder.py
+==============================
+
+import logfire 
+from app.agents.state import AgentState
+# from app.gateway import portkey_client, extract_cache_status
+
+
+def generate_node(state: AgentState):
+    """
+    Synthesizes a response using both Documentation Context AND Conversation History.
+    Uses the native Portkey client (not LangChain) so we can read the
+    x-portkey-cache-status response header and surface Cache: Hit in the UI.
+    """
+    query = state["current_query"]
+
+    history_str = ""
+    for msg in state["messges"][:-1]:
+        role = "User" if msg["role"] == "user" else "Assistant"
+        history_str += f"{role}: {msg['content']}\n"
+
+    user_msg = state["messages"][-1]["content"] if state["messges"] else ""
+
+    if query == "CONVERSATIONAL":
+        logfire.info("Generating conversational response using memory.")
+        prompt = f"""
+        You are a friendly and helpful Enterprise AI Assistant.
+        Answer the user's latest message using the CONVERSATION HISTORY below.
+
+        CONVERSATION HISTORY:
+        {history_str} 
+
+        LATEST MESSAGE:
+        "{user_msg}"
+        """
+    
+    else:
+        logfire.info("Generating technical RAG response.")
+        max_context_chars = 25000
+        full_context = ""
+
+        for doc in state["documents"]:
+            if len(full_context) + len(doc) < max_context_chars:
+                full_context += doc + "\n\n"
+            else:
+                logfire.warning("Context truncated to fit Groq TPM limits.")
+                break
+
+        prompt = """
+        You are a Senior Technical Architect.    
+        Answer the question using the TECHNICAL CONTEXT provided.  
+
+        TECHNICAL CONTEXT:
+        {full_context}
+
+        CONVERSATION HISTORY:
+        {history_str}
+        
+        USER QUESTION:
+        "{user_msg}"
+        """
+
+    with logfire.span("âœï¸ LLM Synthesis"):
+        try: 
+            response = portkey_client.chat.completions.create(
+                messages=[{"role":"user", "content":prompt}],
+                temperature=0.1
+            )
+            content = response.choices[0].message.content
+            cache_status = extract_cache_status(response) 
+            is_cache_hit = cache_status == "HIT"
+
+            if is_cache_hit:
+                logfire.info("Getway Cache Hit - response served from Portkey cache.")
+                plan_update = state["plan"] + ["Cache: Hit"]
+                status = "Cache hit - instant response."
+            else:
+                logfire.info("âœ… Response synthesised via LLM.")
+                plan_update = state["plan"]
+                status = "Response generated."
+
+            return {
+                "final_answer": content, 
+                "status": status, 
+                "plan": plan_update, 
+                "messages": [{"role": "assistant", "content": content}]
+            }
+
+        except Exception as e:
+            logfire.error(f"LLM Generation failed: {e}")
+            raise e 
+
+
+
+
+
+
+
+
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\agents\nodes\retriever.py
+==============================
+
+import logfire
+from app.agents.state import AgentState
+from app.services.retrieval.qdrant_service import search_enterprise_knowledge
+from app.services.retrieval.ranking_service import rerank_documents
+
+
+
+def retriever_node(state: AgentState):
+    """
+    Performs vector search and semantic reranking for technical queries.
+    """
+    query = state["current_query"]
+
+
+    # Standard Retrieval Logic
+    with logfire.span("ðŸ” Knowledge Retrieval"):
+        logfire.info(f"Searching Qdrant for: {query}")
+        raw_results = search_enterprise_knowledge(query, limit=15)
+        logfire.info(f"Retrieved {len(raw_results)} candidates from Vector DB")
+        
+        doc_contents = [doc['content'] for doc in raw_results]
+        
+        with logfire.span("âš–ï¸ Semantic Reranking"):
+            reranked_contents = rerank_documents(query, doc_contents, top_n=5)
+            logfire.info("Reranking complete. Kept top 5 most relevant chunks.")
+            
+        formatted_docs = [f"CONTENT: {doc}" for doc in reranked_contents]
+    
+    return {
+        "documents": formatted_docs,
+        "status": f"Found technical context.",
+        "plan": state["plan"] + ["Context Retrieved"]
+    }
+
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\gateway\client.py
+==============================
+
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\gateway\__init__.py
+==============================
+
+import logfire
+from portkey_ai import Portkey
+from dotenv import load_dotenv
+import os 
+
+load_dotenv()
+
+portkey = Portkey(
+    api_key=os.getenv("PORTKEY_API_KEY"), 
+    provider="@google-ai-studio"
+    # api_key="YOUR_PORTKEY_API_KEY", 
+    # provider="@YOUR_PROVIDER"
+)
+
+chat_complete = portkey.chat.completions.create(
+    model="gpt-3.5-turbo", 
+    messages=[
+        {"role":"system", "content":"You are a helpful assistant."},
+        {"role":"user", "content":"Hello!"}
+    ]
+)
+print(chat_complete.choices[0].message.content)
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\Ingestion\processor.py
+==============================
+
+
+import os 
+import sys 
+import uuid 
+import json 
+import logfire 
+
+from qdrant_client import QdrantClient 
+from qdrant_client.http import models 
+
+from app.config import settings 
+from app.services.retrieval.embedding import embed_texts, get_embedding_dim
+from app.Ingestion.loaders.html import parse_html
+from app.Ingestion.loaders.pdf import parse_pdf
+from app.Ingestion.loaders.text import parse_text
+from app.Ingestion.chunking.splitter import chunk_text
+
+
+
+# Where we see the logfire when we write it- Pahle he understand kar lena 
+# - Run the each indivisual function First check throught the (.ipynb) file
+logfire.configure(service_name="enterprise-ingestion-service")
+
+# # Local folder where parsed + chunked JSON metadata is saved (replaces GCS processed bucket)
+PROCESSED_DATA_DIR = "processed_data"   ## Name of the perticular folder.
+
+
+# # Initilizing the Qdrantclient 
+# qdrant_client = QdrantClient(
+#     url=settings.QDRANT_URL, 
+#     api_key=settings.QDRANT_API_KEY, 
+# )
+
+qdrant_client = QdrantClient(
+    url=settings.QDRANT_URL, 
+    api_key=settings.QDRANT_API_KEY,
+    prefer_grpc=False,           # Forces standard HTTPS (better for hotspots)
+    check_compatibility=False,    # Skips the version check that is failing
+    timeout=60                   # Gives more time for slow mobile data
+)
+
+
+def save_processed_locally(data:dict, source_type:str, filename:str) -> str:
+    """" Save Pased chunk metadata as JSON in processed_data/<source_type>. """
+    folder = os.path.join(PROCESSED_DATA_DIR, source_type)
+    os.makedirs(folder, exist_ok=True)
+    dest = os.path.join(folder, f"{filename}.json")
+    with open(dest, "w", encoding="utf-8") as f: 
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    return dest 
+
+
+
+def process_file(file_path:str, filename:str, source_type:str):
+    """ Parse â†’ chunk â†’ save locally â†’ embed â†’ index in Qdrant."""
+    with logfire.span("Processing File",file=filename, source=source_type):
+        try: 
+            # 1. Extract text based on file extension 
+            ext = filename.lower().rsplit(".", 1)[-1]
+            if ext=="pdf":
+                full_text = parse_pdf(file_path)
+            elif ext in ("html", "htm"):
+                full_text = parse_html(file_path)
+            elif ext=="txt":
+                full_text = parse_text(file_path)
+            elif ext in ("docx", "pptx"):
+                from app.Ingestion.loaders.office import parse_office 
+
+                full_text = parse_office(file_path)
+            else:
+                logfire.warning(f"Skipping unsupported file type: {filename}")
+                return 
+
+            if not full_text or not full_text.strip():
+                logfire.warning(f"No text extracted from {filename} â€” skipping.")
+                return 
+
+            # 2. Chunk text 
+            chunks = chunk_text(full_text)
+            if not chunks:
+                return 
+
+            # 3. Save processed metadata locally 
+            processed_data = {
+                "filename": filename, 
+                "source_type": source_type, 
+                "chunks": chunks
+            }
+            local_path = save_processed_locally(processed_data, source_type, filename)
+            logfire.info(f"Saved peocessed data â†’ {local_path}")
+
+            # 4. Embed and index in Qdrant 
+            with logfire.span("Vectorizing & Indexing"):
+                embeddings = embed_texts(chunks)
+                points = [
+                    models.PointStruct(
+                        id=str(uuid.uuid4()),
+                        vector=vector,
+                        payload={
+                            "text": chunk,
+                            "source": filename,
+                            "source_type": source_type,
+                        },
+                    )
+                    for chunk, vector, in zip(chunks, embeddings) 
+                ]
+
+                qdrant_client.upsert(
+                    collection_name=settings.QDRANT_COLLECTION,
+                    points=points,
+                )
+                logfire.info(f"Indexed {len(points)} points to Qdrant from {filename}.")
+
+        except Exception as e:
+            logfire.error(f"Failed to process {filename}: {e}")
+
+
+
+
+def process_directory(dir_path: str, source_type: str):
+    """Process every file in a directory."""
+    with logfire.span("Scanning Directory", path=dir_path, source=source_type):
+        files = [f for f in os.listdir(dir_path) if os.path.isfile(os.path.join(dir_path, f))]
+        logfire.info(f"Found {len(files)} files in {dir_path}.")
+        for filename in files:
+            process_file(os.path.join(dir_path, filename), filename, source_type)
+
+
+
+
+def run_universal_ingestion(base_dir: str, explicit_source_type: str = None, wipe: bool = False):
+    """
+    Scan base_dir, map sub-folders to source types, and ingest all documents.
+    Pass --wipe to drop and recreate the Qdrant collection before ingestion.
+    """
+    with logfire.span("Universal Ingestion Started", base_directory=base_dir):
+        # Wipe collection if requested
+        if wipe:
+            with logfire.span("Wiping Collection"):
+                if qdrant_client.collection_exists(settings.QDRANT_COLLECTION):
+                    qdrant_client.delete_collection(settings.QDRANT_COLLECTION)
+                    logfire.info(f"Collection '{settings.QDRANT_COLLECTION}' deleted.")
+
+        # Recreate collection â€” dimension resolved at runtime after embedding model probe
+        if not qdrant_client.collection_exists(settings.QDRANT_COLLECTION):
+            dim = get_embedding_dim()
+            qdrant_client.create_collection(  
+                collection_name=settings.QDRANT_COLLECTION,
+                vectors_config=models.VectorParams(
+                    size=dim,
+                    distance=models.Distance.COSINE,
+                ),
+            )
+            logfire.info(f"Created collection '{settings.QDRANT_COLLECTION}' ({dim}-dim, Cosine).")
+
+        # Route to sub-folders or treat the whole dir as one source
+        subdirs = [d for d in os.listdir(base_dir) if os.path.isdir(os.path.join(base_dir, d))]
+
+        if not subdirs:
+            if explicit_source_type:
+                source_type = explicit_source_type
+            else:
+                base_name = os.path.basename(os.path.normpath(base_dir)).lower()
+                source_type = "true" if "true" in base_name else "noisy" if "noisy" in base_name else "general"
+            logfire.info(f"No sub-folders found â€” processing '{base_dir}' as '{source_type}'.")
+            process_directory(base_dir, source_type)
+        else:
+            for subdir in subdirs:
+                source_type = "true" if "true" in subdir.lower() else "noisy" if "noisy" in subdir.lower() else subdir
+                process_directory(os.path.join(base_dir, subdir), source_type)
+
+
+if __name__ == "__main__":
+    # Usage:
+    #   python -m app.ingestion.processor DATA --wipe
+    #   python -m app.ingestion.processor DATA/true_data true
+    wipe_requested = "--wipe" in sys.argv
+    clean_args = [a for a in sys.argv if a != "--wipe"]
+
+    target_dir = clean_args[1] if len(clean_args) > 1 else "DATA"
+    explicit_type = clean_args[2] if len(clean_args) > 2 else None
+
+    if not os.path.exists(target_dir):
+        print(f"Error: path '{target_dir}' does not exist.")
+        sys.exit(1)
+
+    run_universal_ingestion(target_dir, explicit_source_type=explicit_type, wipe=wipe_requested)
+    logfire.info("Ingestion job completed.")
+
+
+
+
+
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\Ingestion\__init__.py
+==============================
+
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\Ingestion\chunking\splitter.py
+==============================
+
+# - Revision 
+# - Krishanayak Channel -> Taught ask for this - bcj chutia pada rhe hai jinko nhi aa rha so mai to aacha he hu inse. samjhane me.
+# - ENGLISh AND learn the explin the things 
+
+# - Project make -
+    # - Kal testing 
+    # - Exact jitna likha logic understand 
+    # - Project complete 
+    # - Project revision deep dive again why this why not better ways this why choose this 
+    # - Then make lot of project approx 10 production project for better understanding.
+
+# - is month job and room dono change mc..... ke pass se hatna - 20 tak final change...
+# - Kasam se akale he sahi hai..
+
+
+# splitter.py do the job of chunking 
+
+
+
+
+
+
+from typing import List 
+import logfire 
+
+
+def chunk_text(text:str, chunk_size:int=1500) -> List[str]:
+    """
+    Simple semantic chunker that split by paragraphs. 
+    Ensures chunk do not exceed the specified size.
+    """
+
+    with logfire.span("Text CHunking", text_length=len(text)):
+        if not text.split():
+            return []
+
+        paragraphs = text.split("\n\n")
+        print("--" * 20)
+        print(paragraphs)
+        print("--" * 20)
+
+        chunks = []
+        current_chunk = ""
+
+        for p in paragraphs:
+            if len(current_chunk) + len(p) < chunk_size:
+                current_chunk +=p + "\n\n"
+            else:
+                if current_chunk.strip():
+                    chunks.append(current_chunk.strip())
+                current_chunk = p + "\n\n"
+
+        if current_chunk.strip():
+            chunks.append(current_chunk.strip())
+
+        valid_chunks = [c for c in chunks if c.strip()]
+        logfire.info(f"Generated {len(valid_chunks)} chunks")
+        print("--" * 20)
+        print(valid_chunks)
+
+        return valid_chunks
+
+
+
+text = """
+My name is Rahul.  I am learning Python.
+Python is a programming language. It is easy to start learning.
+I am currently learning strings, lists, loops, and functions.
+After Python, I want to learn AI and machine learning.,    
+"""
+chunk_size = 100
+
+
+result = chunk_text(text, chunk_size)
+print(result)
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\Ingestion\chunking\__init__.py
+==============================
+
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\Ingestion\loaders\html.py
+==============================
+
+
+
+from pathlib import Path
+from bs4 import BeautifulSoup
+import logfire
+
+
+def parse_html(file_path: str) -> str:
+    """
+    Parse HTML content using BeautifulSoup. 
+    Cleans scripts, styles and extracts readble test for RAG.
+    """
+    with logfire.span("HTML Parsing", filename=file_path):
+        try:
+            content = Path(file_path).read_text(encoding="utf-8", errors="ignore")
+            soup = BeautifulSoup(content, "html.parser")
+
+            # Remove non-content elements.
+            for element in soup.find_all(["script", "style", "meta", "noscript"]):
+                element.decompose()
+
+            text = soup.get_text(separator="\n")
+            lines = (line.strip() for line in text.splitlines())
+            text_clean = "\n".join(line for line in lines if line)
+
+            return text_clean
+
+        except Exception:
+            logfire.error("HTML Parse Failed", filename=file_path)
+            raise
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\Ingestion\loaders\office.py
+==============================
+
+import logfire
+
+def parse_office(file_path: str) -> str:
+    logfire.info(f"Office parsing not implemented yet for {file_path}")
+    return ""
+
+
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\Ingestion\loaders\pdf.py
+==============================
+
+import logfire 
+from pypdf import PdfReader
+
+def parse_pdf(file_path: str) -> str: 
+    """
+    Extract text from a PDF locally using pypdf. 
+    Falls back to pdfPlumber for pages that  yield not text (e.g. image-heavy pages.)
+    """
+
+    with logfire.span("PDF Parsing (local)", filename=file_path):
+        try: 
+            reader = PdfReader(file_path)
+            print("----------------- PDFReader START --------------------")
+            print(reader)
+            print("----------------- PDFReader END --------------------")
+            total_pages = len(reader.pages)
+            logfire.info(f"PDF has {total_pages} pages.")
+
+            text_parts: list[str] = []
+            blank_pages: list[int] = []
+
+            for i, page in enumerate[PageObject](reader.pages):
+                text = page.extract_text() or ""
+                if text.strip():
+                    text_parts.append(text) 
+                else:
+                    blank_pages.append(i + 1)
+
+            
+            # Fallback: use pdfplumber for any pages pypdf returned blank - 
+            # - - pdfplumber is a popular Python library used to extract detailed text, tables, images, and layout details from PDF files with high precision. 
+            if blank_pages: 
+                logfire.info(f"pdf returned blank on pages {blank_pages} - retrying with pdfPlumber.")
+                try: 
+                    import pdfplumber
+                    with pdfplumber.open(file_path) as pdf: 
+                        for page_num in blank_pages: 
+                            page = pdf.pages[page_num - 1]  
+                            fallback_text = page.extract_text() or ""
+                            if fallback_text.strip():
+                                text_parts.append(fallback_text)
+
+                except Exception as plumber_err: 
+                    logfire.warning(f"pdfplumber fallback failed: {plumber_err}")
+
+            full_text = "\n".join(text_parts)
+
+            if not full_text.strip():
+                logfire.warning(f"No text rxtracted from {file_path}. FIle maybe fully imaages based.")
+            else: 
+                logfire.info(f"Extracted {len(full_text)} characters from {file_path}.")
+
+            return full_text
+
+        except Exception as e:
+            logfire.error(f"PDF Parse Failed for {file_path}: {e}")
+            raise  # WHy not raise anything and what is the bydefault method.
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\Ingestion\loaders\text.py
+==============================
+
+import logfire 
+
+def parse_text(file_path: str):
+    """
+    Parse plain text file.
+    """
+    with logfire.span("Text Parsing", filename=file_path):
+        try: 
+            with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
+                return f.read()
+        except Exception as e: 
+            logfire.error(f"Text Parse Failed: {e}")
+            raise e     
+
+        # Why here (raise e ) in previous code not e.
+        # How to try it 
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\Ingestion\loaders\__init__.py
+==============================
+
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\services\__init__.py
+==============================
+
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\services\retrieval\embedding.py
+==============================
+
+# write all slills that are written -> In this project bcj -> Letter if you want to make a chatbot then -> Give the prompt and get the [([CODE])]
+
+# _function is use for maine GPT se pada tha i don't know why but padda the revison must hai and the flow..
+# - logfire bhi pad lena only yek tetorial to hai sala,
+
+
+
+import time 
+import logfire 
+from dotenv import load_dotenv
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
+
+load_dotenv()
+
+from app.config import settings
+
+
+
+# embeddings = GoogleGenerativeAIEmbeddings(model="gemini-embedding-2-preview")
+# vector = embeddings.embed_query("hello, world!")
+# print(f"Embedding dimensions: {len(vector)}")
+# print(vector[:5])
+
+
+BATCH_SIZE = 50 
+_GEMINI_DIM = 3072
+_FALLBACK_DIM = 768    # all-mpnet-base-v2 -> This is the percular dimention ..
+
+
+_active_model = None 
+_model_type: str | None = None   # "gemini" or "fallback"
+
+
+def _probe_gemini():
+    """ Try one embed cal to varify Gemini is rachable. Retuens model or None.
+        - Health call to the gemini embeddings model. """ 
+    try: 
+        model = GoogleGenerativeAIEmbeddings(model="gemini-embedding-2-preview", google_api_key=settings.GEMINI_API_KEY)
+        model.embed_query("probe")
+        logfire.info("Gemini embeddings ready (gemini-embedding-2-preview, 3072-dim).")
+        return model 
+    except Exception as e: 
+        logfire.warning(f"Gemini prob failed: {e}. will use sentence-transformers fallback.")
+        return None 
+
+
+def _load_fallback():
+    " Load the fallback model."
+    from sentence_transformers import SentenceTransformer
+    logfire.info("Loading sentence-transformer fallback (all-mpnet-base-v2, 768-dim).")
+    return SentenceTransformer("all-mpnet-base-v2")
+
+
+def _init():
+    global _active_model, _model_type 
+
+    if _active_model is not None: 
+        return 
+
+    gemini = _probe_gemini()
+    if gemini :
+        _active_model = gemini
+        _model_type = "gemini"
+    else:
+        _active_model = _load_fallback()
+        _model_type = "load_fallback"
+
+
+def get_embedding_dim() -> int:
+    """ Return the vector dimention for the active model. call after __init__(). """
+    _init()
+    return _GEMINI_DIM if _model_type == "gemini" else _FALLBACK_DIM
+
+
+def _embed_batch(batch:list[str]) -> list[list[float]]:
+    if _model_type == "gemini":
+        for attempt in range(4):
+            try:
+                return _active_model.embed_documents(batch)
+            except Exception as e: 
+                err = str(e).lower()
+                print(err)
+                is_rate_limit = any(x in err for x in ("429", "rate", "quota", "resource_exhausted"))
+                if is_rate_limit and attempt < 3:
+                    wait = 2**attempt 
+                    logfire.warning(
+                        f"Gemini rate limit hit - retrying in {wait}s"
+                        f"(attempt {attempt + 1} / 4)."
+                    )
+                    time.sleep(wait)
+                else: 
+                    logfire.error(f"Gemini embedding failed {e}")
+                    raise 
+        raise RuntimeError("Gemini rate limit persisted after 4 attempt")
+    else:   
+        return _active_model.encode(batch, show_progress_bar=False).tolist()
+
+
+# That means we can embed the use query that they are give the query during the asking question to the LLM 
+def embed_query(query: str) -> list[float]:
+    _init()
+    if _model_type == "gemini":
+        return _active_model.embed_query(query)
+    return _active_model.encode([query])[0].tolist() 
+
+
+
+# Utiliy sunctin
+# why there is an multiple lists i am getting confused ???
+def embed_texts(texts: list[str]) -> list[list[float]]:
+    _init()
+    all_embeddings: list[list[float]] = []
+    for i in range(0, len(texts), BATCH_SIZE):
+        batch = texts[i: i + BATCH_SIZE]
+        with logfire.span("Embed batch", model=_model_type, strat=i, size=len(batch)):
+            all_embeddings.extend(_embed_batch(batch))
+
+    return all_embeddings 
+
+
+
+
+
+
+
+
+# DO One thing at a time -> so that for good grap -> In office office work 
+# -> Code wrie and understand deeply 
+# -> Home learn only.
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\services\retrieval\qdrant_service.py
+==============================
+
+import logfire 
+from qdrant_client import QdrantClient
+from qdrant_client.http import models 
+from app.config import settings 
+from app.services.retrieval.embedding import embed_query
+
+
+# Initialize Qdrant Client
+client = QdrantClient(
+    url=settings.QDRANT_URL,
+    api_key=settings.QDRANT_API_KEY
+)
+
+
+def search_enterprise_knowledge(query: str, limit: int = 8):
+    """
+    Performs a high-precision search in the enterprise knowledge base.
+    Uses the modern query_points interface.
+    """
+    try:
+        query_vector = embed_query(query)
+
+        # Using query_points - the modern standard for Qdrant
+        response = client.query_points(
+            collection_name=settings.QDRANT_COLLECTION,
+            query=query_vector,
+            limit=limit,
+            with_payload=True # JSON
+        )
+
+        results = []
+        for res in response.points:
+            results.append({
+                "content": res.payload.get("text", ""),
+                "source": res.payload.get("source", "Unknown"),
+                "score": res.score
+            })
+        
+        return results
+    except Exception as e:
+        logfire.error(f"âŒ Qdrant Search Failed: {e}")
+        return []
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\app\services\retrieval\ranking_service.py
+==============================
+
+import time 
+import logfire 
+from flashrank import Ranker, RerankRequest 
+# - FlashRank is an ultra-lightweight, super-fast Python library used to add document re-ranking to search and retrieval systems.
+
+
+# Lazy initialization - Ranker is loaded on first use to ensure logfire.configure
+_ranker = None 
+
+def _get_ranker() -> Ranker:
+    """
+    Initializes the FlashRank engine lazily. 
+    FlashRank uses a local ONNX model 
+    """
+    global _renker 
+    if _ranker is None:
+        logfire.info("Initializing FlashRank MOdel (TinyBERT) locally...")
+        try:
+            # we use a specific cache directory to avoid permission issues in production environment. 
+            _ranked = Ranker(cache_dir="/tmp/flashrank")
+        except Exception:
+            _ranked = Ranker()
+    return _ranker
+
+
+def rerank_documents(query:str, documents:list[str], top_n:int=5) -> list[str]:
+    """
+    Refines retrieval results by re-scoring documents against the query semantically.
+    
+    Why FlashRank? 
+    Standard vector search (Cosine Similarity) is fast but mathematically "fuzzy."
+    FlashRank uses a Cross-Encoder approach which is much more precise but usually slow.
+    FlashRank solves this by using highly optimized, quantized ONNX models locally.
+    """
+    if not documents: 
+        return []
+
+    start_time = time.time()
+    logfire.info(f"[Reranker] sending {len(documents)} docs to FlashRank Cross-Encoder.")
+
+    try:
+        ranker = _get_ranker()
+
+        # FlashRank expects a list of dictionaries with 'id' and 'text'.
+        passages = [{"id":i, "text":doc} for i, doc in enumerate(documents)]
+
+        request = RerankRequest(query=query, passages=passages)
+        results = ranker.rerank(request)
+
+        # Results are returned sorted by highest semantic score first
+        reranked_docs = []
+        for res in results[:top_n]:
+            reranked_docs.append(res['text'])
+
+        duration = time.time() - start_time
+        top_score = results[0]['score'] if results else 'N/A'
+        logfire.info(f"[Reranker] Done in {duration:.2f}s. Top sementic score: {top_score}")
+
+        return reranked_docs
+
+    except Exception as e:
+        logfire.error(f" [Reranker] Semantic Reranking Failed: {e}")
+        # Fallback to the original Qdrant to ensure the user still gets an answer 
+        return documents[:top_n]
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\Faltus\main.py
+==============================
+
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\Faltus\main_2.py
+==============================
+
+# Today is complted the project
+# - Change the COmpany withIn 10 days preprations and more.. 
+
+# - Bhiya NN Project 
+# - Company project understand well 
+
+
+# - Project Production create (Today Completed.) -> Added more advance things inside that extra anything.. -> make a simple bkd page and then add the chatbot section in that page so that you understand the (bkd) and then chatboat how to make in webste knowledge also . This is the top most strong Project (BKD) + AI ..
+# - Issse samaj me aayega file arrangement and also the how i can add this 
+# - E commerce me add karna this features ko ya phir kise page me,
+
+
+
+
+# - Another Project create with Robuest backend and Frontend with AI Inbuilt 
+
+
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\test\test_html_parser.py
+==============================
+
+# - https://chatgpt.com/s/t_6a9faa9e479c8191a456114aa8b5c595
+# app/Ingestion/loader/html.py 
+
+
+
+
+from app.Ingestion.loaders.html import parse_html
+
+
+def test_parse_html_removes_script_and_style(tmp_path):
+    html_file = tmp_path / "test.html"
+
+    html_file.write_text(
+        """
+        <html>
+            <head>
+                <style>
+                    body { color: red; }
+                </style>
+            </head>
+
+            <body>
+                <h1>Hello World</h1>
+
+                <script>
+                    console.log("junk");
+                </script>
+
+                <p>This is Python.</p>
+            </body>
+        </html>
+        """,
+        encoding="utf-8",
+    )
+
+    result = parse_html(str(html_file))
+
+    print("\n========== PARSED RESULT ==========")
+    print(result)
+    print("===================================\n")
+
+    assert "Hello World" in result
+    assert "This is Python." in result
+    assert "console.log" not in result
+    assert "color: red" not in result
+
+
+
+
+
+
+
+# from pathlib import Path
+
+# from app.ingestion.loaders.html import parse_html
+
+
+# def test_parse_html():
+#     html_file = Path("data/sample.html")
+
+#     result = parse_html(str(html_file))
+
+#     print(result)
+
+#     assert "Hello World" in result
+
+==============================
+FILE: C:\Users\works\OneDrive\Desktop\Multi-Modal Intelligence Systems\test\test_text_parser.py
+==============================
+
+from app.Ingestion.loaders.text import parse_text
+
+# test this file so that make better understanding.

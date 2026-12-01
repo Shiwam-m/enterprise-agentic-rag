@@ -1,0 +1,14 @@
+# Ignore all jupyter notebooks 
+*.ipynb
+
+# Ignore environment variables and secrates 
+.env
+
+# Ignore all Markdown files
+*.md
+
+# Ignore specific folders
+notebooks/ 
+img/
+Faltus/
+Docs/
