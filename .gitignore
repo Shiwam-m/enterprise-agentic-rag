@@ -7,6 +7,9 @@
 # Ignore all Markdown files
 *.md
 
+# Virtual Environment
+.venv
+
 # Ignore specific folders
 notebooks/ 
 img/

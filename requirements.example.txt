@@ -1,0 +1,61 @@
+
+# ==============================================================================
+# ENTERPRISE AGENTIC RAG - REQUIREMENTS (LOCAL DEPLOYMENT, NO GCP)
+# ==============================================================================
+
+# CORE API & WEB FRAMEWORK 
+fastapi                     # High-performance web framework for building REST APIs
+uvicorn[standard]           # ASGI server for running the FastAPI application
+python-dotenv               # Loads environment variables from .env files
+requests                    # HTTP client for synchronous API requests
+streamlit                   # Frontend framework for the RAG chat dashboard
+numpy                       # Numerical computing and vector operations
+pytz                        # Timezone handling for timestamps and application logs
+nest-asyncio                # Allows nested asyncio event loops in notebooks and Streamlit
+
+# GEMINI API & EMBEDDINGS 
+google-generativeai         # Legacy Google Gemini SDK for API access and embeddings
+langchain-google-genai      # LangChain integration for Gemini chat models and embeddings
+
+# VECTOR DATABASE & RETRIEVAL 
+qdrant-client               # Vector database client for semantic search and retrieval
+flashrank                   # Lightweight local cross-encoder for document reranking
+
+# LANGCHAIN & AGENTIC ORCHESTRATION 
+langchain                   # Core LangChain framework for LLM application development
+langgraph                   # Graph-based orchestration for stateful and cyclic agent workflows
+langchain-groq              # LangChain integration for Groq-hosted LLMs
+langchain-google-vertexai   # LangChain integration for Google Cloud Vertex AI
+langchain-community         # Community integrations, document loaders, and retrieval tools
+langchain-openai            # OpenAI-compatible LangChain integration for Portkey and other gateways
+pydantic>=2.0.0             # Data validation, serialization, and settings management
+
+# DATA INGESTION & DOCUMENT PARSING
+unstructured                # Document parsing and partitioning for multiple file formats
+python-pptx                 # Extracts and processes PowerPoint presentation content
+python-docx                 # Extracts and processes Microsoft Word documents
+pypdf                       # Local PDF text extraction and document processing
+beautifulsoup4              # HTML parsing and text extraction
+pdfplumber                  # PDF text and layout extraction for complex PDF documents
+
+# OBSERVABILITY & DISTRIBUTED TRACING 
+langsmith                   # Tracing, debugging, and monitoring for LangChain and LangGraph
+logfire[fastapi,requests]   # Pydantic Logfire instrumentation for FastAPI and requests
+loguru                      # Structured and configurable application logging
+
+# GUARDRAILS 
+nemoguardrails              # NVIDIA NeMo Guardrails for conversational input/output safety
+langchain-nvidia-ai-endpoints # LangChain integration for NVIDIA AI model endpoints
+
+# LLM GATEWAY 
+portkey-ai                  # LLM gateway for model routing, fallbacks, and observability
+
+# EVALUATION (EVALS) 
+ragas                       # RAG evaluation metrics including faithfulness and answer relevancy
+deepeval                    # LLM evaluation framework for RAG quality and safety testing
+langfuse                    # LLM application observability, tracing, and user feedback
+
+# EMBEDDINGS (SENTENCE TRANSFORMERS)
+sentence-transformers       # Local transformer-based embedding models and semantic similarity
+langchain_google_genai      # LangChain Gemini integration (duplicate package declaration)
+langchain-google-vertexai   # LangChain Vertex AI integration (duplicate package declaration)
