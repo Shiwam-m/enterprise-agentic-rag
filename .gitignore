@@ -4,9 +4,6 @@
 # Ignore environment variables and secrates 
 .env
 
-# Ignore all Markdown files
-*.md
-
 # Virtual Environment
 .venv
 
